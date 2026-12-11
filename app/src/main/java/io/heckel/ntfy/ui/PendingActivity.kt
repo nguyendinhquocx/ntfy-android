@@ -1,6 +1,8 @@
 package io.heckel.ntfy.ui
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -47,6 +49,14 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
     private var confirmingSeq: String? = null
     private var deletingSeq: String? = null
     private var hasLoadedOnce = false
+    // F6: generation của request list mới nhất; response cũ bị bỏ qua.
+    private var loadGeneration = 0
+    private val handler = Handler(Looper.getMainLooper())
+    private val soonRunnable = Runnable {
+        // F4: tới mốc 60 giây của dòng gần nhất — bind lại để hiện "Sắp bắn" + khoá nút.
+        adapter.notifyDataSetChanged()
+        scheduleSoonTimer()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,17 +88,32 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
         load()
     }
 
+    override fun onPause() {
+        handler.removeCallbacks(soonRunnable)
+        super.onPause()
+    }
+
+    private fun scheduleSoonTimer() {
+        handler.removeCallbacks(soonRunnable)
+        val now = System.currentTimeMillis()
+        val nextSoonAt = items.map { it.timeSec * 1000 - 60_000 }
+            .filter { it > now }.minOrNull() ?: return
+        handler.postDelayed(soonRunnable, nextSoonAt - now)
+    }
+
     override fun onPublished() {
         load()
     }
 
     private fun load() {
+        val gen = ++loadGeneration
         progress.visibility = View.VISIBLE
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val user = repository.getUser(baseUrl)
                 val fresh = api.listScheduled(baseUrl, topic, user)
                 withContext(Dispatchers.Main) {
+                    if (gen != loadGeneration) return@withContext
                     items = fresh
                     hasLoadedOnce = true
                     if (confirmingSeq != null && fresh.none { it.sequenceId == confirmingSeq }) {
@@ -98,10 +123,12 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
                     errorRow.visibility = View.GONE
                     emptyText.visibility = if (fresh.isEmpty()) View.VISIBLE else View.GONE
                     adapter.notifyDataSetChanged()
+                    scheduleSoonTimer()
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to list scheduled messages", e)
                 withContext(Dispatchers.Main) {
+                    if (gen != loadGeneration) return@withContext
                     progress.visibility = View.GONE
                     // Giữ list cũ khi tải lại lỗi; chỉ hiện dòng lỗi + Thử lại.
                     errorText.text = getString(R.string.scheduled_load_error)
@@ -115,6 +142,7 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
     }
 
     private fun reloadThenEdit(item: ApiService.ScheduledMessage) {
+        val gen = ++loadGeneration
         lifecycleScope.launch(Dispatchers.IO) {
             val fresh = try {
                 val user = repository.getUser(baseUrl)
@@ -123,6 +151,7 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
                 null
             }
             withContext(Dispatchers.Main) {
+                if (gen != loadGeneration) return@withContext
                 if (fresh == null) {
                     errorText.text = getString(R.string.scheduled_load_error)
                     errorRow.visibility = View.VISIBLE
@@ -150,8 +179,10 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
         if (item.timeSec * 1000 - System.currentTimeMillis() < 60_000) {
             confirmingSeq = null
             adapter.notifyDataSetChanged()
+            Toast.makeText(this, R.string.scheduled_soon, Toast.LENGTH_LONG).show()
             return
         }
+        loadGeneration++ // F6: load cũ đang bay không được đè dữ liệu sau xoá
         deletingSeq = item.sequenceId
         adapter.notifyDataSetChanged()
         lifecycleScope.launch(Dispatchers.IO) {
@@ -164,6 +195,7 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
                     // Bỏ dòng ngay sau xoá thành công: nếu tải lại lỗi, dòng đã xoá không xuất hiện lại như chưa xoá.
                     items = items.filterNot { it.sequenceId == item.sequenceId }
                     adapter.notifyDataSetChanged()
+                    scheduleSoonTimer()
                     load()
                 }
             } catch (e: Exception) {
@@ -232,7 +264,10 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
                 getString(R.string.scheduled_delete)
             }
             holder.itemView.setOnClickListener {
-                if (!soon && deletingSeq == null) reloadThenEdit(item)
+                when {
+                    soon -> Toast.makeText(this@PendingActivity, R.string.scheduled_soon, Toast.LENGTH_LONG).show()
+                    deletingSeq == null -> reloadThenEdit(item)
+                }
             }
             holder.deleteButton.setOnClickListener {
                 confirmingSeq = item.sequenceId

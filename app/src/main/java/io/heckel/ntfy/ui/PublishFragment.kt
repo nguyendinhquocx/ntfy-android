@@ -120,6 +120,7 @@ class PublishFragment : DialogFragment() {
     private lateinit var pickDatetimeButton: MaterialButton
     private lateinit var discardRow: View
     private var editSequenceId: String = ""
+    private var editDueSec: Long = 0L
     private var baselineSnapshot: String = ""
     private var pickedEpochSec: Long? = null
     private var internalDelayChange = false
@@ -186,6 +187,7 @@ class PublishFragment : DialogFragment() {
         displayName = arguments?.getString(ARG_DISPLAY_NAME) ?: ""
         initialMessage = arguments?.getString(ARG_MESSAGE) ?: ""
         editSequenceId = arguments?.getString(ARG_EDIT_SEQUENCE) ?: ""
+        editDueSec = arguments?.getLong(ARG_EDIT_DUE_SEC, 0L) ?: 0L
 
         // Build root view
         val view = requireActivity().layoutInflater.inflate(R.layout.fragment_publish_dialog, null)
@@ -680,6 +682,15 @@ class PublishFragment : DialogFragment() {
     }
 
     private fun onSendClick() {
+        // F3: khi sửa, kiểm GIỜ GỐC — đã vào ngưỡng 60 giây thì chặn trước mọi publish,
+        // giữ nguyên dialog + draft. (Giờ mới quá gần để picker/server xử lý.)
+        if (editSequenceId.isNotEmpty() && editDueSec > 0 &&
+            editDueSec * 1000 - System.currentTimeMillis() < 60_000) {
+            errorText.text = getString(R.string.scheduled_soon)
+            errorText.visibility = View.VISIBLE
+            errorImage.visibility = View.VISIBLE
+            return
+        }
         val title = if (chipTitle.isChecked) titleText.text.toString() else ""
         val message = messageText.text.toString()
         val markdown = chipMarkdown.isChecked

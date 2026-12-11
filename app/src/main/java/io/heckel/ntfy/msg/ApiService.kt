@@ -49,7 +49,14 @@ class ApiService(private val context: Context) {
         sequenceId: String = "",
         onCancelAvailable: ((cancel: () -> Unit) -> Unit)? = null // Called when the HTTP request was started and cancellable (caller can cancel)
     ) {
-        val url = topicUrl(baseUrl, topic)
+        // Sửa lịch đã hẹn: sequence_id đi ở PATH (/topic/<sequence_id>) — server
+        // đọc từ path hoặc header x-sequence-id, KHÔNG đọc query "sequence_id"
+        // (gửi kiểu query sẽ thành lịch mới trùng lặp). Xem server.go sequenceIDFromPath.
+        val url = if (sequenceId.isNotEmpty()) {
+            topicUrlSequence(baseUrl, topic, URLEncoder.encode(sequenceId, "UTF-8"))
+        } else {
+            topicUrl(baseUrl, topic)
+        }
         val query = mutableListOf<String>()
         if (priority in ALL_PRIORITIES) {
             query.add("priority=$priority")
@@ -80,9 +87,6 @@ class ApiService(private val context: Context) {
         }
         if (markdown) {
             query.add("markdown=true")
-        }
-        if (sequenceId.isNotEmpty()) {
-            query.add("sequence_id=${URLEncoder.encode(sequenceId, "UTF-8")}")
         }
         if (body != null) {
             query.add("message=${URLEncoder.encode(message.replace("\n", "\\n"), "UTF-8")}")

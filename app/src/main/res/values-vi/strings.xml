@@ -368,6 +368,8 @@
     <string name="scheduled_delete">Xoá</string>
     <string name="scheduled_cancel">Huỷ</string>
     <string name="scheduled_deleting">Đang xoá…</string>
+    <string name="scheduled_sending">Đang gửi…</string>
+    <string name="scheduled_saving">Đang lưu…</string>
     <string name="scheduled_gone">Lịch này không còn</string>
     <string name="scheduled_load_error">Chưa tải được danh sách chờ.</string>
     <string name="scheduled_retry">Thử lại</string>

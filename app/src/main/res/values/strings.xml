@@ -253,6 +253,8 @@
     <string name="scheduled_delete">Delete</string>
     <string name="scheduled_cancel">Cancel</string>
     <string name="scheduled_deleting">Deleting…</string>
+    <string name="scheduled_sending">Sending…</string>
+    <string name="scheduled_saving">Saving…</string>
     <string name="scheduled_gone">This schedule no longer exists</string>
     <string name="scheduled_load_error">Could not load pending schedules.</string>
     <string name="scheduled_retry">Retry</string>

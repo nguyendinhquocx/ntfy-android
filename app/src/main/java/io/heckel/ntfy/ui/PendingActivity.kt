@@ -46,6 +46,7 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
     private var items: List<ApiService.ScheduledMessage> = emptyList()
     private var confirmingSeq: String? = null
     private var deletingSeq: String? = null
+    private var hasLoadedOnce = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,6 +90,7 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
                 val fresh = api.listScheduled(baseUrl, topic, user)
                 withContext(Dispatchers.Main) {
                     items = fresh
+                    hasLoadedOnce = true
                     if (confirmingSeq != null && fresh.none { it.sequenceId == confirmingSeq }) {
                         confirmingSeq = null
                     }
@@ -104,7 +106,8 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
                     // Giữ list cũ khi tải lại lỗi; chỉ hiện dòng lỗi + Thử lại.
                     errorText.text = getString(R.string.scheduled_load_error)
                     errorRow.visibility = View.VISIBLE
-                    emptyText.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
+                    // Chỉ hiện "chưa có lịch" sau lần tải THÀNH CÔNG đầu tiên — lỗi lần đầu không đồng nghĩa rỗng.
+                    emptyText.visibility = if (hasLoadedOnce && items.isEmpty()) View.VISIBLE else View.GONE
                     adapter.notifyDataSetChanged()
                 }
             }
@@ -132,6 +135,10 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
                     Toast.makeText(this@PendingActivity, R.string.scheduled_gone, Toast.LENGTH_LONG).show()
                     return@withContext
                 }
+                if (current.timeSec * 1000 - System.currentTimeMillis() < 60_000) {
+                    Toast.makeText(this@PendingActivity, R.string.scheduled_soon, Toast.LENGTH_LONG).show()
+                    return@withContext
+                }
                 val fragment = PublishFragment.newInstanceEdit(baseUrl, topic, displayName, current)
                 fragment.show(supportFragmentManager, PublishFragment.TAG)
             }
@@ -139,6 +146,12 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
     }
 
     private fun doDelete(item: ApiService.ScheduledMessage) {
+        if (deletingSeq != null) return
+        if (item.timeSec * 1000 - System.currentTimeMillis() < 60_000) {
+            confirmingSeq = null
+            adapter.notifyDataSetChanged()
+            return
+        }
         deletingSeq = item.sequenceId
         adapter.notifyDataSetChanged()
         lifecycleScope.launch(Dispatchers.IO) {
@@ -148,6 +161,9 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
                 withContext(Dispatchers.Main) {
                     deletingSeq = null
                     confirmingSeq = null
+                    // Bỏ dòng ngay sau xoá thành công: nếu tải lại lỗi, dòng đã xoá không xuất hiện lại như chưa xoá.
+                    items = items.filterNot { it.sequenceId == item.sequenceId }
+                    adapter.notifyDataSetChanged()
                     load()
                 }
             } catch (e: Exception) {
@@ -209,6 +225,7 @@ class PendingActivity : AppCompatActivity(), PublishFragment.PublishListener {
             val confirming = confirmingSeq == item.sequenceId
             holder.confirmRow.visibility = if (confirming) View.VISIBLE else View.GONE
             holder.deleteYes.isEnabled = deletingSeq != item.sequenceId
+            holder.deleteNo.isEnabled = deletingSeq != item.sequenceId
             holder.deleteYes.text = if (deletingSeq == item.sequenceId) {
                 getString(R.string.scheduled_deleting)
             } else {

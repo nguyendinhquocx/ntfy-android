@@ -122,6 +122,7 @@ class PublishFragment : DialogFragment() {
     private var editSequenceId: String = ""
     private var baselineSnapshot: String = ""
     private var pickedEpochSec: Long? = null
+    private var internalDelayChange = false
 
     // Job and cancel function (represents active publish HTTP call)
     private var job: Job? = null
@@ -309,6 +310,13 @@ class PublishFragment : DialogFragment() {
             validateInput()
         }
         messageText.addTextChangedListener(textWatcher)
+        // Sửa delay bằng tay thì nhãn picker (pickedEpochSec) hết đúng — xoá nguồn cũ.
+        delayText.addTextChangedListener(AfterChangedTextWatcher {
+            if (!internalDelayChange) {
+                pickedEpochSec = null
+                if (::pickDatetimeButton.isInitialized) updatePickButtonLabel()
+            }
+        })
 
         // Build dialog
         val dialog = Dialog(requireContext(), R.style.Theme_App_FullScreenDialog)
@@ -391,6 +399,7 @@ class PublishFragment : DialogFragment() {
                 delayText.requestFocus()
                 showKeyboard(delayText)
             } else {
+                pickedEpochSec = null
                 delayText.setText("")
             }
         }
@@ -444,7 +453,12 @@ class PublishFragment : DialogFragment() {
             if (::chipTags.isInitialized && chipTags.isChecked) tagsText.text.toString() else "",
             if (::chipPriority.isInitialized && chipPriority.isChecked) selectedPriority.toString() else "3",
             if (::chipClickUrl.isInitialized && chipClickUrl.isChecked) clickUrlText.text.toString() else "",
-            if (::chipDelay.isInitialized && chipDelay.isChecked) delayText.text.toString() else ""
+            if (::chipDelay.isInitialized && chipDelay.isChecked) delayText.text.toString() else "",
+            if (::chipMarkdown.isInitialized && chipMarkdown.isChecked) "markdown" else "",
+            if (::chipEmail.isInitialized && chipEmail.isChecked) emailText.text.toString() else "",
+            if (::chipAttachUrl.isInitialized && chipAttachUrl.isChecked) attachUrlText.text.toString() else "",
+            if (::chipPhoneCall.isInitialized && chipPhoneCall.isChecked) phoneCallText.text.toString() else "",
+            selectedFileUri?.toString() ?: ""
         )
         return parts.joinToString("\u0001")
     }
@@ -526,15 +540,22 @@ class PublishFragment : DialogFragment() {
                             set(year, month, day, hour, minute, 0)
                             set(Calendar.MILLISECOND, 0)
                         }
-                        var epochMs = cal.timeInMillis
+                        val epochMs = cal.timeInMillis
                         val minMs = System.currentTimeMillis() + 60_000
-                        if (epochMs < minMs) epochMs = minMs
-                        pickedEpochSec = epochMs / 1000
-                        if (!chipDelay.isChecked) chipDelay.isChecked = true
-                        // Listener của chipDelay có thể đã xoá delayText khi vừa checked; set lại sau cùng
-                        delayText.setText(pickedEpochSec.toString())
-                        pickDatetimeButton.visibility = View.VISIBLE
-                        updatePickButtonLabel()
+                        if (epochMs < minMs) {
+                            // Không âm thầm đổi giờ người dùng chọn: báo lỗi và giữ nguyên delay cũ.
+                            errorText.text = getString(R.string.scheduled_error_too_early)
+                            errorText.visibility = View.VISIBLE
+                            errorImage.visibility = View.VISIBLE
+                        } else {
+                            pickedEpochSec = epochMs / 1000
+                            if (!chipDelay.isChecked) chipDelay.isChecked = true
+                            internalDelayChange = true
+                            delayText.setText(pickedEpochSec.toString())
+                            internalDelayChange = false
+                            pickDatetimeButton.visibility = View.VISIBLE
+                            updatePickButtonLabel()
+                        }
                     },
                     initial.get(Calendar.HOUR_OF_DAY),
                     initial.get(Calendar.MINUTE),
@@ -690,6 +711,11 @@ class PublishFragment : DialogFragment() {
         errorImage.visibility = View.GONE
         discardRow.visibility = View.GONE
         enableView(false)
+        if (::publishMenuItem.isInitialized) {
+            publishMenuItem.title = getString(
+                if (editSequenceId.isNotEmpty()) R.string.scheduled_saving else R.string.scheduled_sending
+            )
+        }
 
         // Kick off HTTP request
         publishing = true
@@ -726,6 +752,9 @@ class PublishFragment : DialogFragment() {
                     if (!isAdded) return@withContext
                     publishing = false
                     cancelFn = null
+                    if (::publishMenuItem.isInitialized) {
+                        publishMenuItem.title = getString(R.string.publish_dialog_button_publish)
+                    }
                     Toast.makeText(requireContext(), R.string.publish_dialog_message_published, Toast.LENGTH_SHORT).show()
                     publishListener?.onPublished()
                     dismiss()
@@ -736,6 +765,9 @@ class PublishFragment : DialogFragment() {
                     if (!isAdded) return@withContext
                     publishing = false
                     cancelFn = null
+                    if (::publishMenuItem.isInitialized) {
+                        publishMenuItem.title = getString(R.string.publish_dialog_button_publish)
+                    }
                     uploadProgress.visibility = View.GONE
                     uploadProgressText.visibility = View.GONE
                     
@@ -783,6 +815,9 @@ class PublishFragment : DialogFragment() {
         job?.cancel()
         cancelFn = null
         publishing = false
+        if (::publishMenuItem.isInitialized) {
+            publishMenuItem.title = getString(R.string.publish_dialog_button_publish)
+        }
         uploadProgress.visibility = View.GONE
         uploadProgressText.visibility = View.GONE
         enableView(true)

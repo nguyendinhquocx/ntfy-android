@@ -60,6 +60,8 @@ fun topicUrlJson(baseUrl: String, topic: String, since: String) = "${topicUrl(ba
 fun topicUrlWs(baseUrl: String, topic: String, since: String) = "${topicUrl(baseUrl, topic)}/ws?since=$since"
 fun topicUrlAuth(baseUrl: String, topic: String) = "${topicUrl(baseUrl, topic)}/auth"
 fun topicUrlJsonPoll(baseUrl: String, topic: String, since: String) = "${topicUrl(baseUrl, topic)}/json?poll=1&since=$since"
+fun topicUrlSched(baseUrl: String, topic: String, sinceSec: Long) = "${topicUrl(baseUrl, topic)}/json?poll=1&sched=1&since=$sinceSec"
+fun topicUrlSequence(baseUrl: String, topic: String, sequenceId: String) = "${topicUrl(baseUrl, topic)}/$sequenceId"
 fun topicShortUrl(baseUrl: String, topic: String) = shortUrl(topicUrl(baseUrl, topic))
 
 fun subscriptionTopicShortUrl(subscription: Subscription) : String {

@@ -38,6 +38,10 @@
         android:id="@+id/detail_menu_clear"
         android:title="@string/detail_menu_clear" />
     <item
+        android:id="@+id/detail_menu_pending"
+        android:title="@string/detail_menu_pending"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/detail_menu_test"
         android:title="@string/detail_menu_test" />
     <item

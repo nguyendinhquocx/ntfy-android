@@ -1,11 +1,14 @@
 package io.heckel.ntfy.ui
 
+import android.app.DatePickerDialog
 import android.app.Dialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.KeyEvent
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
@@ -13,6 +16,7 @@ import android.view.inputmethod.InputMethodManager
 import android.text.method.LinkMovementMethod
 import android.widget.AutoCompleteTextView
 import android.widget.TextView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
@@ -45,6 +49,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.heckel.ntfy.util.ProgressRequestBody
 import okhttp3.MediaType.Companion.toMediaType
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
 class PublishFragment : DialogFragment() {
     private lateinit var repository: Repository
@@ -107,6 +116,13 @@ class PublishFragment : DialogFragment() {
     private lateinit var errorImage: View
     private lateinit var docsLink: TextView
     
+    // Fork notice: picker ngày-giờ tuyệt đối + chế độ sửa lịch + xác nhận bỏ thay đổi
+    private lateinit var pickDatetimeButton: MaterialButton
+    private lateinit var discardRow: View
+    private var editSequenceId: String = ""
+    private var baselineSnapshot: String = ""
+    private var pickedEpochSec: Long? = null
+
     // Job and cancel function (represents active publish HTTP call)
     private var job: Job? = null
     private var cancelFn: (() -> Unit)? = null
@@ -168,6 +184,7 @@ class PublishFragment : DialogFragment() {
         topic = arguments?.getString(ARG_TOPIC) ?: ""
         displayName = arguments?.getString(ARG_DISPLAY_NAME) ?: ""
         initialMessage = arguments?.getString(ARG_MESSAGE) ?: ""
+        editSequenceId = arguments?.getString(ARG_EDIT_SEQUENCE) ?: ""
 
         // Build root view
         val view = requireActivity().layoutInflater.inflate(R.layout.fragment_publish_dialog, null)
@@ -176,10 +193,10 @@ class PublishFragment : DialogFragment() {
         toolbar = view.findViewById(R.id.publish_dialog_toolbar)
         toolbar.title = getString(R.string.publish_dialog_title, displayName)
         toolbar.setNavigationOnClickListener {
-            if (publishing) {
-                cancel()
-            } else {
-                dismiss()
+            when {
+                publishing -> cancel()
+                isDirty() -> showDiscardRow()
+                else -> dismiss()
             }
         }
         toolbar.setOnMenuItemClickListener { menuItem ->
@@ -256,6 +273,16 @@ class PublishFragment : DialogFragment() {
         attachFilenameText = view.findViewById(R.id.publish_dialog_attach_filename_text)
         attachFilenameLayout = view.findViewById(R.id.publish_dialog_attach_filename_layout)
         phoneCallText = view.findViewById(R.id.publish_dialog_phone_call_text)
+        pickDatetimeButton = view.findViewById(R.id.publish_dialog_pick_datetime_button)
+        discardRow = view.findViewById(R.id.publish_dialog_discard_row)
+        pickDatetimeButton.setOnClickListener { openDateTimePicker() }
+        view.findViewById<MaterialButton>(R.id.publish_dialog_discard_yes).setOnClickListener {
+            discardRow.visibility = View.GONE
+            dismiss()
+        }
+        view.findViewById<MaterialButton>(R.id.publish_dialog_discard_no).setOnClickListener {
+            discardRow.visibility = View.GONE
+        }
 
         // Attachment box (shown after file is selected)
         attachmentBox = view.findViewById(R.id.publish_dialog_attachment_box)
@@ -263,8 +290,19 @@ class PublishFragment : DialogFragment() {
         attachmentBoxFilenameText = attachmentBox.findViewById(R.id.attachment_box_filename)
         attachmentBoxSize = attachmentBox.findViewById(R.id.attachment_box_size)
 
+        // Fork notice: điền sẵn khi mở từ màn Đang chờ (trước khi gắn chip listeners
+        // để set checked không kích hoạt focus/keyboard của listener)
+        if (editSequenceId.isNotEmpty()) {
+            prefillForEdit()
+        }
+
         // Setup chip click listeners
         setupChipListeners()
+        if (editSequenceId.isNotEmpty()) {
+            pickDatetimeButton.visibility = View.VISIBLE
+            updatePickButtonLabel()
+        }
+        baselineSnapshot = snapshotFields()
 
         // Validation on text change
         val textWatcher = AfterChangedTextWatcher {
@@ -275,6 +313,14 @@ class PublishFragment : DialogFragment() {
         // Build dialog
         val dialog = Dialog(requireContext(), R.style.Theme_App_FullScreenDialog)
         dialog.setContentView(view)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP && !publishing) {
+                if (isDirty()) showDiscardRow() else dismiss()
+                true
+            } else {
+                false
+            }
+        }
 
         // Initial validation
         validateInput()
@@ -340,6 +386,7 @@ class PublishFragment : DialogFragment() {
 
         chipDelay.setOnCheckedChangeListener { _, isChecked ->
             delayLayout.visibility = if (isChecked) View.VISIBLE else View.GONE
+            pickDatetimeButton.visibility = if (isChecked) View.VISIBLE else View.GONE
             if (isChecked) {
                 delayText.requestFocus()
                 showKeyboard(delayText)
@@ -386,6 +433,121 @@ class PublishFragment : DialogFragment() {
                 phoneCallText.setText("")
             }
         }
+    }
+
+    // ---- Fork notice: sửa lịch đã hẹn, picker ngày-giờ, dirty tracking ----
+
+    private fun snapshotFields(): String {
+        val parts = listOf(
+            messageText.text.toString(),
+            if (::chipTitle.isInitialized && chipTitle.isChecked) titleText.text.toString() else "",
+            if (::chipTags.isInitialized && chipTags.isChecked) tagsText.text.toString() else "",
+            if (::chipPriority.isInitialized && chipPriority.isChecked) selectedPriority.toString() else "3",
+            if (::chipClickUrl.isInitialized && chipClickUrl.isChecked) clickUrlText.text.toString() else "",
+            if (::chipDelay.isInitialized && chipDelay.isChecked) delayText.text.toString() else ""
+        )
+        return parts.joinToString("\u0001")
+    }
+
+    private fun isDirty(): Boolean {
+        if (!::messageText.isInitialized) return false
+        return snapshotFields() != baselineSnapshot
+    }
+
+    private fun showDiscardRow() {
+        discardRow.visibility = View.VISIBLE
+        view?.findViewById<MaterialButton>(R.id.publish_dialog_discard_no)?.requestFocus()
+    }
+
+    private fun prefillForEdit() {
+        val args = arguments ?: return
+        if (args.getString(ARG_EDIT_TITLE).orEmpty().isNotEmpty()) {
+            chipTitle.isChecked = true
+            titleLayout.visibility = View.VISIBLE
+            titleText.setText(args.getString(ARG_EDIT_TITLE))
+        }
+        val tags = args.getString(ARG_EDIT_TAGS).orEmpty()
+        if (tags.isNotEmpty()) {
+            chipTags.isChecked = true
+            tagsLayout.visibility = View.VISIBLE
+            tagsText.setText(tags)
+        }
+        val priority = args.getInt(ARG_EDIT_PRIORITY, 3)
+        selectedPriority = priority
+        chipPriority.isChecked = true
+        priorityLayout.visibility = View.VISIBLE
+        val priorityItems = PriorityAdapter.createPriorityItems(requireContext())
+        val idx = priorityItems.indexOfFirst { it.priority == priority }.coerceAtLeast(0)
+        priorityDropdown.setText(priorityItems[idx].label, false)
+        updatePriorityIcon(priorityItems[idx].iconResId)
+        val click = args.getString(ARG_EDIT_CLICK).orEmpty()
+        if (click.isNotEmpty()) {
+            chipClickUrl.isChecked = true
+            clickUrlLayout.visibility = View.VISIBLE
+            clickUrlText.setText(click)
+        }
+        val dueSec = args.getLong(ARG_EDIT_DUE_SEC, 0L)
+        if (dueSec > 0) {
+            pickedEpochSec = dueSec
+            chipDelay.isChecked = true
+            delayLayout.visibility = View.VISIBLE
+            delayText.setText(dueSec.toString())
+        }
+        if (initialMessage.isNotEmpty()) {
+            messageText.setText(initialMessage)
+        }
+    }
+
+    private fun updatePickButtonLabel() {
+        val picked = pickedEpochSec ?: delayText.text.toString().toLongOrNull()
+        if (picked == null) {
+            pickDatetimeButton.text = getString(R.string.scheduled_pick_datetime)
+            return
+        }
+        val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+        pickDatetimeButton.text = getString(
+            R.string.scheduled_pick_datetime
+        ) + " · " + fmt.format(Date(picked * 1000))
+    }
+
+    private fun openDateTimePicker() {
+        val nowMs = System.currentTimeMillis()
+        val initialSec = delayText.text.toString().toLongOrNull() ?: pickedEpochSec
+        val initial = Calendar.getInstance().apply {
+            if (initialSec != null) timeInMillis = initialSec * 1000 else timeInMillis = nowMs
+        }
+        val dateDialog = DatePickerDialog(
+            requireContext(),
+            { _, year, month, day ->
+                val timeDialog = TimePickerDialog(
+                    requireContext(),
+                    { _, hour, minute ->
+                        val cal = Calendar.getInstance().apply {
+                            set(year, month, day, hour, minute, 0)
+                            set(Calendar.MILLISECOND, 0)
+                        }
+                        var epochMs = cal.timeInMillis
+                        val minMs = System.currentTimeMillis() + 60_000
+                        if (epochMs < minMs) epochMs = minMs
+                        pickedEpochSec = epochMs / 1000
+                        if (!chipDelay.isChecked) chipDelay.isChecked = true
+                        // Listener của chipDelay có thể đã xoá delayText khi vừa checked; set lại sau cùng
+                        delayText.setText(pickedEpochSec.toString())
+                        pickDatetimeButton.visibility = View.VISIBLE
+                        updatePickButtonLabel()
+                    },
+                    initial.get(Calendar.HOUR_OF_DAY),
+                    initial.get(Calendar.MINUTE),
+                    true
+                )
+                timeDialog.show()
+            },
+            initial.get(Calendar.YEAR),
+            initial.get(Calendar.MONTH),
+            initial.get(Calendar.DAY_OF_MONTH)
+        )
+        dateDialog.datePicker.minDate = nowMs + 60_000
+        dateDialog.show()
     }
 
     private fun createFileRequestBody(): RequestBody {
@@ -526,6 +688,7 @@ class PublishFragment : DialogFragment() {
         }
         errorText.visibility = View.GONE
         errorImage.visibility = View.GONE
+        discardRow.visibility = View.GONE
         enableView(false)
 
         // Kick off HTTP request
@@ -552,6 +715,10 @@ class PublishFragment : DialogFragment() {
                     email = email,
                     call = phoneCall,
                     markdown = markdown,
+                    // Sửa lịch: giữ sequence_id cũ. Tạo mới có hẹn giờ: tự sinh (spec T5).
+                    sequenceId = editSequenceId.ifEmpty {
+                        if (delay.isNotEmpty()) UUID.randomUUID().toString() else ""
+                    },
                     onCancelAvailable = { cancel -> this@PublishFragment.cancelFn = cancel }
                 )
                 
@@ -591,7 +758,11 @@ class PublishFragment : DialogFragment() {
                             getString(R.string.detail_test_message_error_too_large)
                         }
                         is ApiService.ApiException -> {
-                            getString(R.string.publish_dialog_error_server, e.error, e.code)
+                            when (e.code) {
+                                40005 -> getString(R.string.scheduled_error_too_early)
+                                40006 -> getString(R.string.scheduled_error_too_far)
+                                else -> getString(R.string.publish_dialog_error_server, e.error, e.code)
+                            }
                         }
                         else -> {
                             getString(R.string.publish_dialog_error_sending, e.message)
@@ -646,7 +817,8 @@ class PublishFragment : DialogFragment() {
         attachFilenameText.isEnabled = enable
         attachmentBoxFilenameText.isEnabled = enable
         phoneCallText.isEnabled = enable
-        
+        pickDatetimeButton.isEnabled = enable
+
         publishMenuItem.isEnabled = enable
     }
 
@@ -656,6 +828,34 @@ class PublishFragment : DialogFragment() {
         private const val ARG_TOPIC = "topic"
         private const val ARG_MESSAGE = "message"
         private const val ARG_DISPLAY_NAME = "displayName"
+        private const val ARG_EDIT_SEQUENCE = "editSequence"
+        private const val ARG_EDIT_TITLE = "editTitle"
+        private const val ARG_EDIT_PRIORITY = "editPriority"
+        private const val ARG_EDIT_TAGS = "editTags"
+        private const val ARG_EDIT_CLICK = "editClick"
+        private const val ARG_EDIT_DUE_SEC = "editDueSec"
+
+        fun newInstanceEdit(
+            baseUrl: String,
+            topic: String,
+            displayName: String,
+            scheduled: ApiService.ScheduledMessage
+        ): PublishFragment {
+            val fragment = PublishFragment()
+            fragment.arguments = Bundle().apply {
+                putString(ARG_BASE_URL, baseUrl)
+                putString(ARG_TOPIC, topic)
+                putString(ARG_DISPLAY_NAME, displayName)
+                putString(ARG_MESSAGE, scheduled.message)
+                putString(ARG_EDIT_SEQUENCE, scheduled.sequenceId)
+                putString(ARG_EDIT_TITLE, scheduled.title)
+                putInt(ARG_EDIT_PRIORITY, scheduled.priority)
+                putString(ARG_EDIT_TAGS, scheduled.tags.joinToString(","))
+                putString(ARG_EDIT_CLICK, scheduled.click)
+                putLong(ARG_EDIT_DUE_SEC, scheduled.timeSec)
+            }
+            return fragment
+        }
 
         fun newInstance(baseUrl: String, topic: String, displayName: String, message: String = ""): PublishFragment {
             val fragment = PublishFragment()

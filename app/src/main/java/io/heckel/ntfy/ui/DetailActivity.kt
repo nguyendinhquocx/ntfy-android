@@ -503,7 +503,11 @@ class DetailActivity : AppCompatActivity(), NotificationFragment.NotificationSet
                             getString(R.string.detail_test_message_error_too_large)
                         }
                         is ApiService.ApiException -> {
-                            getString(R.string.publish_dialog_error_server, e.error, e.code)
+                            when (e.code) {
+                                40005 -> getString(R.string.scheduled_error_too_early)
+                                40006 -> getString(R.string.scheduled_error_too_far)
+                                else -> getString(R.string.publish_dialog_error_server, e.error, e.code)
+                            }
                         }
                         else -> {
                             getString(R.string.publish_dialog_error_sending, e.message)
@@ -653,6 +657,7 @@ class DetailActivity : AppCompatActivity(), NotificationFragment.NotificationSet
             menu.findItem(R.id.detail_menu_settings)?.isVisible = !isSearchActive
             menu.findItem(R.id.detail_menu_clear)?.isVisible = !isSearchActive
             menu.findItem(R.id.detail_menu_test)?.isVisible = !isSearchActive
+            menu.findItem(R.id.detail_menu_pending)?.isVisible = !isSearchActive
             menu.findItem(R.id.detail_menu_unsubscribe)?.isVisible = !isSearchActive
         }
     }
@@ -679,6 +684,10 @@ class DetailActivity : AppCompatActivity(), NotificationFragment.NotificationSet
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         return when (item.itemId) {
+            R.id.detail_menu_pending -> {
+                onPendingClick()
+                true
+            }
             R.id.detail_menu_test -> {
                 onTestClick()
                 true
@@ -717,6 +726,16 @@ class DetailActivity : AppCompatActivity(), NotificationFragment.NotificationSet
             }
             else -> super.onOptionsItemSelected(item)
         }
+    }
+
+    private fun onPendingClick() {
+        val intent = Intent(this, PendingActivity::class.java).apply {
+            putExtra(PendingActivity.EXTRA_SUBSCRIPTION_ID, subscriptionId)
+            putExtra(PendingActivity.EXTRA_BASE_URL, subscriptionBaseUrl)
+            putExtra(PendingActivity.EXTRA_TOPIC, subscriptionTopic)
+            putExtra(PendingActivity.EXTRA_DISPLAY_NAME, subscriptionDisplayName)
+        }
+        startActivity(intent)
     }
 
     private fun onTestClick() {

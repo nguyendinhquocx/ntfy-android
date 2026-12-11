@@ -78,6 +78,16 @@
                 android:parentActivityName=".ui.DetailActivity">
         </activity>
 
+        <!-- Pending scheduled messages (fork notice) -->
+        <activity
+                android:name=".ui.PendingActivity"
+                android:label="@string/pending_title"
+                android:parentActivityName=".ui.DetailActivity">
+            <meta-data
+                    android:name="android.support.PARENT_ACTIVITY"
+                    android:value=".ui.DetailActivity"/>
+        </activity>
+
         <!-- Share file activity, incoming files/shares -->
         <activity android:name=".ui.ShareActivity" android:exported="true">
             <intent-filter>

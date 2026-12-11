@@ -32,11 +32,33 @@ android {
         }
     }
 
+    // Fork notice (T5): ký release bằng keystore RIÊNG đọc từ file ngoài git
+    // (.signing/keystore.properties, đã gitignore) hoặc env lúc build.
+    // Mật khẩu không qua argv/log; thiếu file properties thì release không ký
+    // (vẫn build được bản chưa ký để ký sau bằng apksigner).
+    signingConfigs {
+        def noticePropsFile = file("${rootDir}/.signing/keystore.properties")
+        if (noticePropsFile.exists()) {
+            def noticeProps = new Properties()
+            noticePropsFile.withInputStream { noticeProps.load(it) }
+            notice {
+                storeFile file(noticeProps.getProperty("storeFile"))
+                storePassword noticeProps.getProperty("storePassword") ?: System.getenv("NOTICE_KEYSTORE_PASSWORD")
+                keyAlias noticeProps.getProperty("keyAlias", "notice")
+                keyPassword noticeProps.getProperty("keyPassword") ?: System.getenv("NOTICE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
             shrinkResources false
             debuggable false
+            def noticeSigning = signingConfigs.findByName("notice")
+            if (noticeSigning != null) {
+                signingConfig noticeSigning
+            }
             // DEV/TEST ONLY: Uncomment this to test the release build with a debug key.
             //                This is required to test against the production Firebase config.
             // signingConfig signingConfigs.debug

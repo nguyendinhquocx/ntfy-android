@@ -15,6 +15,9 @@ import io.heckel.ntfy.util.topicUrl
 import io.heckel.ntfy.util.topicUrlAuth
 import io.heckel.ntfy.util.topicUrlJson
 import io.heckel.ntfy.util.topicUrlJsonPoll
+import io.heckel.ntfy.util.topicUrlSched
+import io.heckel.ntfy.util.topicUrlSequence
+import io.heckel.ntfy.util.toPriority
 import okhttp3.Call
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -43,6 +46,7 @@ class ApiService(private val context: Context) {
         email: String = "",
         call: String = "",
         markdown: Boolean = false,
+        sequenceId: String = "",
         onCancelAvailable: ((cancel: () -> Unit) -> Unit)? = null // Called when the HTTP request was started and cancellable (caller can cancel)
     ) {
         val url = topicUrl(baseUrl, topic)
@@ -76,6 +80,9 @@ class ApiService(private val context: Context) {
         }
         if (markdown) {
             query.add("markdown=true")
+        }
+        if (sequenceId.isNotEmpty()) {
+            query.add("sequence_id=${URLEncoder.encode(sequenceId, "UTF-8")}")
         }
         if (body != null) {
             query.add("message=${URLEncoder.encode(message.replace("\n", "\\n"), "UTF-8")}")
@@ -140,6 +147,70 @@ class ApiService(private val context: Context) {
         }
     }
 
+    /**
+     * Danh sách lịch đã hẹn chưa bắn (sched=1) của topic, tăng dần theo giờ.
+     * sequenceId chuẩn hoá: field sequence_id nếu server trả, ngược lại id
+     * (cùng fallback NotificationParser) — server bỏ trống sequence_id khi trùng id.
+     */
+    suspend fun listScheduled(baseUrl: String, topic: String, user: User? = null): List<ScheduledMessage> {
+        val nowSec = System.currentTimeMillis() / 1000
+        val url = topicUrlSched(baseUrl, topic, nowSec)
+        Log.d(TAG, "Listing scheduled messages $url")
+        val customHeaders = repository.getCustomHeaders(baseUrl)
+        val request = HttpUtil.requestBuilder(url, user, customHeaders).build()
+        HttpUtil.defaultClient(context, baseUrl).newCall(request).execute().use { response ->
+            if (response.code == 401 || response.code == 403) {
+                throw UnauthorizedException(user)
+            } else if (!response.isSuccessful) {
+                val errorBody = response.body.string()
+                val apiError = try {
+                    gson.fromJson(errorBody, ErrorResponse::class.java)
+                } catch (e: Exception) {
+                    null
+                }
+                if (apiError?.error != null && apiError.code != null) {
+                    throw ApiException(apiError.error, apiError.code)
+                }
+                throw Exception("Unexpected response ${response.code} when listing scheduled messages")
+            }
+            val body = response.body.string().trim()
+            if (body.isEmpty()) return emptyList()
+            return body.lines().mapNotNull { line ->
+                val msg = try {
+                    gson.fromJson(line, Message::class.java)
+                } catch (e: Exception) {
+                    null
+                } ?: return@mapNotNull null
+                if (msg.event != EVENT_MESSAGE || msg.time <= nowSec) return@mapNotNull null
+                val sequenceId = msg.sequenceId ?: msg.id
+                ScheduledMessage(
+                    sequenceId = sequenceId,
+                    id = msg.id,
+                    timeSec = msg.time,
+                    message = msg.message ?: "",
+                    title = msg.title ?: "",
+                    priority = toPriority(msg.priority),
+                    tags = msg.tags ?: emptyList(),
+                    click = msg.click ?: ""
+                )
+            }.sortedBy { it.timeSec }
+        }
+    }
+
+    suspend fun deleteScheduled(baseUrl: String, topic: String, sequenceId: String, user: User? = null) {
+        val url = topicUrlSequence(baseUrl, topic, URLEncoder.encode(sequenceId, "UTF-8"))
+        Log.d(TAG, "Deleting scheduled message $url")
+        val customHeaders = repository.getCustomHeaders(baseUrl)
+        val request = HttpUtil.requestBuilder(url, user, customHeaders).delete().build()
+        HttpUtil.defaultClient(context, baseUrl).newCall(request).execute().use { response ->
+            if (response.code == 401 || response.code == 403) {
+                throw UnauthorizedException(user)
+            } else if (!response.isSuccessful) {
+                throw Exception("Unexpected response ${response.code} when deleting scheduled message")
+            }
+        }
+    }
+
     suspend fun subscribe(
         baseUrl: String,
         topics: String,
@@ -185,6 +256,17 @@ class ApiService(private val context: Context) {
             throw Exception("Unexpected server response ${response.code}")
         }
     }
+
+    data class ScheduledMessage(
+        val sequenceId: String,
+        val id: String,
+        val timeSec: Long,
+        val message: String,
+        val title: String,
+        val priority: Int,
+        val tags: List<String>,
+        val click: String
+    )
 
     class UnauthorizedException(val user: User?) : Exception()
     class EntityTooLargeException : Exception()

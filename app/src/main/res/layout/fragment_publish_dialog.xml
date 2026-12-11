@@ -207,6 +207,47 @@
 
                 </com.google.android.material.textfield.TextInputLayout>
 
+                <!-- Date/time picker for absolute delay (fork notice) -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/publish_dialog_pick_datetime_button"
+                    style="@style/Widget.MaterialComponents.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/scheduled_pick_datetime"
+                    android:visibility="gone" />
+
+                <!-- Unsaved-changes confirm (fork notice) -->
+                <LinearLayout
+                    android:id="@+id/publish_dialog_discard_row"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/scheduled_discard_title" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/publish_dialog_discard_yes"
+                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/scheduled_discard" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/publish_dialog_discard_no"
+                        style="@style/Widget.MaterialComponents.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/scheduled_keep_editing" />
+                </LinearLayout>
+
                 <!-- Attach URL field -->
                 <com.google.android.material.textfield.TextInputLayout
                     android:id="@+id/publish_dialog_attach_url_layout"
